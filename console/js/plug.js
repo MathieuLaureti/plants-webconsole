@@ -11,7 +11,7 @@ const STORAGE_KEY = "plug_selected_id";
 
 function formatCountdown(totalSeconds) {
   if (totalSeconds == null || Number.isNaN(totalSeconds)) {
-    return "—";
+    return "--";
   }
   const s = Math.max(0, Math.floor(totalSeconds));
   const hours = Math.floor(s / 3600);
@@ -46,25 +46,16 @@ function hhmmToTimeInput(hhmm) {
 }
 
 function setPowerButtonStyle(btn, scheduleOn) {
-  btn.classList.remove("border-success", "bg-success/30", "border-danger", "bg-danger/25");
-  if (scheduleOn) {
-    btn.classList.add("border-success", "bg-success/30");
-    btn.title = "Schedule on — click to stop";
-  } else {
-    btn.classList.add("border-danger", "bg-danger/25");
-    btn.title = "Schedule off — click to start";
-  }
+  btn.classList.toggle("power-btn-on", scheduleOn);
+  btn.classList.toggle("power-btn-off", !scheduleOn);
+  btn.setAttribute("aria-pressed", String(scheduleOn));
+  btn.title = scheduleOn ? "Schedule on -- click to stop" : "Schedule off -- click to start";
 }
 
 function setIndicatorLight(indicator, plugOn) {
-  indicator.classList.remove("text-warning", "text-border-muted");
-  if (plugOn) {
-    indicator.classList.add("text-warning");
-    indicator.style.filter = "drop-shadow(0 0 6px oklch(0.85 0.12 90))";
-  } else {
-    indicator.classList.add("text-border-muted");
-    indicator.style.filter = "";
-  }
+  indicator.className = plugOn
+    ? "w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24] shrink-0"
+    : "w-2.5 h-2.5 rounded-full bg-slate-500 shrink-0";
 }
 
 export function initPlugSchedule() {
@@ -75,6 +66,7 @@ export function initPlugSchedule() {
   const powerBtn = document.getElementById("plug_power_toggle");
   const runRow = document.getElementById("plug_run_row");
   const countdownEl = document.getElementById("plug_countdown");
+  const modeBadge = document.getElementById("plug_mode_badge");
   const indicator = document.getElementById("plug_indicator");
   const statusEl = document.getElementById("plug_status");
 
@@ -99,6 +91,9 @@ export function initPlugSchedule() {
   let editingId = null;
   let lastRuntime = null;
   let countdownSeconds = null;
+  let returnFocusEl = null;
+  let runtimePollTimer = null;
+  let countdownTimer = null;
 
   function selectedPlug() {
     return plugs.find((p) => String(p.id) === String(selectedId));
@@ -106,17 +101,17 @@ export function initPlugSchedule() {
 
   function showError(msg) {
     statusEl.classList.remove("hidden");
-    statusEl.innerText = msg;
+    statusEl.textContent = msg;
   }
 
   function clearError() {
     statusEl.classList.add("hidden");
-    statusEl.innerText = "";
+    statusEl.textContent = "";
   }
 
   function populateSelect() {
     const prev = select.value;
-    select.innerHTML = "";
+    select.textContent = "";
     if (plugs.length === 0) {
       const opt = document.createElement("option");
       opt.value = "";
@@ -151,13 +146,16 @@ export function initPlugSchedule() {
     setPowerButtonStyle(powerBtn, enabled);
     runRow.classList.toggle("hidden", !enabled);
     runRow.classList.toggle("flex", enabled);
+    if (modeBadge) {
+      modeBadge.textContent = plug?.schedule_type || "--";
+    }
 
     if (!enabled || !lastRuntime) {
       return;
     }
 
     setIndicatorLight(indicator, Boolean(lastRuntime.plug_on));
-    countdownEl.innerText = formatRuntimeLabel(lastRuntime, countdownSeconds);
+    countdownEl.textContent = formatRuntimeLabel(lastRuntime, countdownSeconds);
     if (lastRuntime.error) {
       showError(lastRuntime.error);
     } else {
@@ -215,9 +213,23 @@ export function initPlugSchedule() {
   function addTimeRow(value = "08:00") {
     const li = document.createElement("li");
     li.className = "flex gap-2 items-center";
-    li.innerHTML = `<input type="time" value="${value}" class="plug-time-entry flex-1 bg-bg-light border border-border rounded-lg p-1 text-text text-sm" />
-      <button type="button" class="plug-time-remove text-danger text-xs border border-border rounded px-2">×</button>`;
-    li.querySelector(".plug-time-remove").addEventListener("click", () => li.remove());
+
+    const input = document.createElement("input");
+    input.type = "time";
+    input.value = value;
+    input.setAttribute("aria-label", "Activation time");
+    input.className =
+      "plug-time-entry focus-ring flex-1 bg-[#0d141e] border border-[#2d3e52] rounded-xl p-2 text-slate-100 text-sm tabular-nums";
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.textContent = "Remove";
+    removeBtn.setAttribute("aria-label", "Remove activation time");
+    removeBtn.className = "ctrl-btn rounded-xl px-3 min-h-[44px] min-w-[44px] sm:min-h-[38px] text-xs text-rose-300";
+    removeBtn.addEventListener("click", () => li.remove());
+
+    li.appendChild(input);
+    li.appendChild(removeBtn);
     timeList.appendChild(li);
   }
 
@@ -258,11 +270,13 @@ export function initPlugSchedule() {
     return readStaticSchedule();
   }
 
-  function openModal({ plug = null } = {}) {
+  function openModal({ plug = null, triggerEl = null } = {}) {
+    returnFocusEl = triggerEl || document.activeElement;
     editingId = plug ? plug.id : null;
-    modalTitle.innerText = plug ? "Edit plug" : "New plug";
+    modalTitle.textContent = plug ? "Edit plug" : "New plug";
     formError.classList.add("hidden");
-    document.getElementById("plug_form_host").value = plug?.host || "";
+    const hostInput = document.getElementById("plug_form_host");
+    hostInput.value = plug?.host || "";
     document.getElementById("plug_form_title").value = plug?.title || "";
     document.getElementById("plug_form_description").value = plug?.description || "";
     const mode = plug?.schedule_type || "simple";
@@ -280,7 +294,7 @@ export function initPlugSchedule() {
       document.getElementById("plug_simple_pulse").value = schedule.pulse_seconds ?? 60;
     } else if (mode === "advanced") {
       document.getElementById("plug_advanced_pulse").value = schedule.pulse_seconds ?? 60;
-      timeList.innerHTML = "";
+      timeList.textContent = "";
       const times = schedule.times?.length ? schedule.times : ["08:00", "12:00"];
       times.forEach((t) => addTimeRow(hhmmToTimeInput(t)));
     } else {
@@ -291,12 +305,25 @@ export function initPlugSchedule() {
         schedule.deactivate_time || "20:00"
       );
     }
+    const appMain = document.getElementById("app_main");
+    if (appMain) {
+      appMain.inert = true;
+    }
     backdrop.classList.remove("hidden");
+    hostInput.focus();
   }
 
   function closeModal() {
     backdrop.classList.add("hidden");
+    const appMain = document.getElementById("app_main");
+    if (appMain) {
+      appMain.inert = false;
+    }
     editingId = null;
+    if (returnFocusEl && typeof returnFocusEl.focus === "function") {
+      returnFocusEl.focus();
+    }
+    returnFocusEl = null;
   }
 
   form.querySelectorAll('input[name="plug_form_mode"]').forEach((el) => {
@@ -305,41 +332,51 @@ export function initPlugSchedule() {
 
   timeAddBtn.addEventListener("click", () => addTimeRow());
   cancelBtn.addEventListener("click", closeModal);
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop) {
+      closeModal();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !backdrop.classList.contains("hidden")) {
+      closeModal();
+    }
+  });
 
   pingBtn.addEventListener("click", async () => {
     const host = document.getElementById("plug_form_host").value.trim();
     if (!host) {
-      formError.innerText = "Enter host IP before ping";
+      formError.textContent = "Enter host IP before ping";
       formError.classList.remove("hidden");
       return;
     }
     formError.classList.add("hidden");
     pingBtn.disabled = true;
-    pingBtn.innerText = "…";
+    pingBtn.textContent = "...";
     try {
       await pingPlugHost(host);
-      pingBtn.innerText = "OK";
+      pingBtn.textContent = "OK";
       setTimeout(() => {
-        pingBtn.innerText = "Ping";
+        pingBtn.textContent = "Ping";
       }, 1200);
     } catch (error) {
-      formError.innerText = error.message || "Ping failed";
+      formError.textContent = error.message || "Ping failed";
       formError.classList.remove("hidden");
-      pingBtn.innerText = "Ping";
+      pingBtn.textContent = "Ping";
     } finally {
       pingBtn.disabled = false;
     }
   });
 
   addBtn.addEventListener("click", () => {
-    timeList.innerHTML = "";
+    timeList.textContent = "";
     addTimeRow("08:00");
-    openModal();
+    openModal({ triggerEl: addBtn });
   });
   editBtn.addEventListener("click", () => {
     const plug = selectedPlug();
     if (plug) {
-      openModal({ plug });
+      openModal({ plug, triggerEl: editBtn });
     }
   });
 
@@ -391,12 +428,38 @@ export function initPlugSchedule() {
       await loadPlugs();
       await refreshRuntime();
     } catch (error) {
-      formError.innerText = error.message || "Save failed";
+      formError.textContent = error.message || "Save failed";
       formError.classList.remove("hidden");
     }
   });
 
-  loadPlugs();
-  setInterval(refreshRuntime, 5000);
-  setInterval(tickCountdown, 1000);
+  function startPolling() {
+    stopPolling();
+    loadPlugs();
+    runtimePollTimer = setInterval(refreshRuntime, 5000);
+    countdownTimer = setInterval(tickCountdown, 1000);
+  }
+
+  function stopPolling() {
+    if (runtimePollTimer !== null) {
+      clearInterval(runtimePollTimer);
+      runtimePollTimer = null;
+    }
+    if (countdownTimer !== null) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+    }
+  }
+
+  window.addEventListener("auth:logout", () => {
+    stopPolling();
+    if (!backdrop.classList.contains("hidden")) {
+      closeModal();
+    }
+    plugs = [];
+    lastRuntime = null;
+    countdownSeconds = null;
+  });
+
+  startPolling();
 }
