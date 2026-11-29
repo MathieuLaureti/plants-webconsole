@@ -1,7 +1,7 @@
 import { fetchLastImage, fetchTimelapse } from "./api.js";
 
-const IMG_CLASS = "rotate-180 w-full h-full object-cover block bg-[#0a0f16]";
-const VIDEO_CLASS = "rotate-180 w-full h-full object-contain block bg-[#0a0f16]";
+const IMG_CLASS = "w-full h-full object-cover block bg-[#0a0f16]";
+const VIDEO_CLASS = "w-full h-full object-contain block bg-[#0a0f16]";
 
 function isSafeMediaUrl(url) {
   if (typeof url !== "string" || !url.trim()) {
@@ -199,7 +199,120 @@ export function createGalleryController() {
     }
 
     setCameraLabel(cameraId);
+    setupPinchZoom();
     getLatestOffset(offset, cameraId);
+  }
+
+  function setupPinchZoom() {
+    const imgEl = document.getElementById("last_image_offset");
+    const container = imgEl?.parentElement;
+    if (!container) {
+      return;
+    }
+
+    let scale = 1;
+    let panX = 0;
+    let panY = 0;
+    let startDist = 0;
+    let startScale = 1;
+    let startPanX = 0;
+    let startPanY = 0;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let isDragging = false;
+    let lastTap = 0;
+
+    function applyTransform() {
+      const target = document.getElementById("last_image_offset");
+      if (!target || target.tagName !== "IMG") {
+        return;
+      }
+      target.style.transformOrigin = "center center";
+      target.style.transform =
+        scale === 1 ? "" : `translate(${panX}px, ${panY}px) scale(${scale})`;
+      target.style.touchAction = scale > 1 ? "none" : "pan-y";
+    }
+
+    function resetZoom() {
+      scale = 1;
+      panX = 0;
+      panY = 0;
+      applyTransform();
+    }
+
+    function touchDistance(t1, t2) {
+      return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+    }
+
+    container.addEventListener(
+      "touchstart",
+      (e) => {
+        const target = document.getElementById("last_image_offset");
+        if (!target || target.tagName !== "IMG") {
+          return;
+        }
+        if (e.touches.length === 2) {
+          isDragging = false;
+          startDist = touchDistance(e.touches[0], e.touches[1]);
+          startScale = scale;
+        } else if (e.touches.length === 1) {
+          const now = Date.now();
+          if (now - lastTap < 300 && scale > 1) {
+            resetZoom();
+            lastTap = 0;
+            return;
+          }
+          lastTap = now;
+          if (scale > 1) {
+            isDragging = true;
+            dragStartX = e.touches[0].clientX;
+            dragStartY = e.touches[0].clientY;
+            startPanX = panX;
+            startPanY = panY;
+          }
+        }
+      },
+      { passive: true },
+    );
+
+    container.addEventListener(
+      "touchmove",
+      (e) => {
+        const target = document.getElementById("last_image_offset");
+        if (!target || target.tagName !== "IMG") {
+          return;
+        }
+        if (e.touches.length === 2 && startDist > 0) {
+          e.preventDefault();
+          const dist = touchDistance(e.touches[0], e.touches[1]);
+          scale = Math.min(4, Math.max(1, startScale * (dist / startDist)));
+          if (scale === 1) {
+            panX = 0;
+            panY = 0;
+          }
+          applyTransform();
+        } else if (e.touches.length === 1 && isDragging && scale > 1) {
+          e.preventDefault();
+          panX = startPanX + (e.touches[0].clientX - dragStartX);
+          panY = startPanY + (e.touches[0].clientY - dragStartY);
+          applyTransform();
+        }
+      },
+      { passive: false },
+    );
+
+    container.addEventListener(
+      "touchend",
+      (e) => {
+        if (e.touches.length < 2) {
+          startDist = 0;
+        }
+        if (e.touches.length === 0) {
+          isDragging = false;
+        }
+      },
+      { passive: true },
+    );
   }
 
   return { wireControls };
