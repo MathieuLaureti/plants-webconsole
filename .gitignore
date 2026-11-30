@@ -12,3 +12,4 @@ cron.log
 plant_webconsole.bashrc
 
 .env
+server/firmware/

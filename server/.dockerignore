@@ -6,3 +6,4 @@ uploads/
 database.db
 plug_schedule.json
 .git
+firmware/
