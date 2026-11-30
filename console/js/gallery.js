@@ -22,6 +22,7 @@ export function createGalleryController() {
   let offset = 0;
   let cameraId = 1;
   let mode = "day";
+  let resetZoomFn = () => {};
 
   function updateNavButtons() {
     const prevBtn = document.getElementById("prev");
@@ -82,6 +83,7 @@ export function createGalleryController() {
       displayElement = img;
     }
     setMediaBarVisible(true);
+    resetZoomFn();
 
     try {
       const imageInfo = await fetchLastImage(off, cam);
@@ -124,6 +126,7 @@ export function createGalleryController() {
       if (currentElement.src && currentElement.src.startsWith("blob:")) {
         URL.revokeObjectURL(currentElement.src);
       }
+      resetZoomFn();
       currentElement.src = videoUrl;
       currentElement.play().catch(() => {});
       setMediaBarVisible(false);
@@ -199,7 +202,8 @@ export function createGalleryController() {
     }
 
     setCameraLabel(cameraId);
-    setupPinchZoom();
+    const pinchZoom = setupPinchZoom();
+    resetZoomFn = pinchZoom ? pinchZoom.reset : () => {};
     getLatestOffset(offset, cameraId);
   }
 
@@ -207,7 +211,7 @@ export function createGalleryController() {
     const imgEl = document.getElementById("last_image_offset");
     const container = imgEl?.parentElement;
     if (!container) {
-      return;
+      return null;
     }
 
     let scale = 1;
@@ -221,6 +225,20 @@ export function createGalleryController() {
     let dragStartY = 0;
     let isDragging = false;
     let lastTap = 0;
+
+    function isInteractiveTarget(el) {
+      return (
+        el instanceof Element &&
+        Boolean(el.closest("button, a, input, #timelapse_banner"))
+      );
+    }
+
+    function clampPan() {
+      const maxPanX = (container.clientWidth * (scale - 1)) / 2;
+      const maxPanY = (container.clientHeight * (scale - 1)) / 2;
+      panX = Math.max(-maxPanX, Math.min(maxPanX, panX));
+      panY = Math.max(-maxPanY, Math.min(maxPanY, panY));
+    }
 
     function applyTransform() {
       const target = document.getElementById("last_image_offset");
@@ -237,6 +255,8 @@ export function createGalleryController() {
       scale = 1;
       panX = 0;
       panY = 0;
+      isDragging = false;
+      startDist = 0;
       applyTransform();
     }
 
@@ -247,6 +267,9 @@ export function createGalleryController() {
     container.addEventListener(
       "touchstart",
       (e) => {
+        if (isInteractiveTarget(e.target)) {
+          return;
+        }
         const target = document.getElementById("last_image_offset");
         if (!target || target.tagName !== "IMG") {
           return;
@@ -278,6 +301,9 @@ export function createGalleryController() {
     container.addEventListener(
       "touchmove",
       (e) => {
+        if (!isDragging && startDist === 0 && isInteractiveTarget(e.target)) {
+          return;
+        }
         const target = document.getElementById("last_image_offset");
         if (!target || target.tagName !== "IMG") {
           return;
@@ -289,30 +315,35 @@ export function createGalleryController() {
           if (scale === 1) {
             panX = 0;
             panY = 0;
+          } else {
+            clampPan();
           }
           applyTransform();
         } else if (e.touches.length === 1 && isDragging && scale > 1) {
           e.preventDefault();
           panX = startPanX + (e.touches[0].clientX - dragStartX);
           panY = startPanY + (e.touches[0].clientY - dragStartY);
+          clampPan();
           applyTransform();
         }
       },
       { passive: false },
     );
 
-    container.addEventListener(
-      "touchend",
-      (e) => {
-        if (e.touches.length < 2) {
-          startDist = 0;
-        }
-        if (e.touches.length === 0) {
-          isDragging = false;
-        }
-      },
-      { passive: true },
-    );
+    function handleTouchEnd(e) {
+      if (e.touches.length < 2) {
+        startDist = 0;
+      }
+      if (e.touches.length === 0) {
+        isDragging = false;
+      }
+    }
+
+    container.addEventListener("touchend", handleTouchEnd, { passive: true });
+    container.addEventListener("touchcancel", handleTouchEnd, { passive: true });
+
+    applyTransform();
+    return { reset: resetZoom };
   }
 
   return { wireControls };
