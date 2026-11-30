@@ -1,6 +1,7 @@
 import os
 
 BASE_DIR = "uploads"
+FIRMWARE_DIR = "firmware"
 DB_PATH = "database.db"
 CODE_ROOT = os.environ.get("CODE_ROOT", "/code")
 
