@@ -129,7 +129,6 @@ export function createGalleryController() {
       resetZoomFn();
       currentElement.src = videoUrl;
       currentElement.play().catch(() => {});
-      setMediaBarVisible(false);
       setTimestampText("TIMELAPSE LOADED");
     } catch (error) {
       console.error("Timelapse error:", error);
