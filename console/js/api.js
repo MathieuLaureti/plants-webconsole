@@ -97,6 +97,36 @@ export async function pingPlugHost(host) {
   return response.json();
 }
 
+export async function getFirmwareDevice() {
+  const response = await authFetch(`${API_BASE}/firmware/device`);
+  if (!response.ok) {
+    throw new Error(await parseError(response));
+  }
+  return response.json();
+}
+
+export async function setFirmwareMode(devMode) {
+  const response = await authFetch(`${API_BASE}/firmware/mode`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ dev_mode: Boolean(devMode) }),
+  });
+  if (!response.ok) {
+    throw new Error(await parseError(response));
+  }
+  return response.json();
+}
+
+export async function triggerFirmwareCapture() {
+  const response = await authFetch(`${API_BASE}/firmware/capture`, {
+    method: "POST",
+  });
+  if (!response.ok) {
+    throw new Error(await parseError(response));
+  }
+  return response.json();
+}
+
 export async function fetchPlugRuntime(id) {
   const response = await authFetch(`${API_BASE}/plugs/${id}/runtime`);
   if (!response.ok) {
