@@ -5,7 +5,7 @@ import re
 import tempfile
 import time
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -33,6 +33,44 @@ def _firmware_paths() -> tuple[str, str, str]:
     bin_path = os.path.join(dir_path, "latest.bin")
     meta_path = os.path.join(dir_path, "metadata.json")
     return dir_path, bin_path, meta_path
+
+
+def _device_status_path() -> str:
+    dir_path, _, _ = _firmware_paths()
+    return os.path.join(dir_path, "device_status.json")
+
+
+def _default_device_status() -> dict:
+    return {
+        "fw": "",
+        "client_ip": "",
+        "rssi": None,
+        "heap": None,
+        "psram": None,
+        "reset_reason": None,
+        "last_error": None,
+        "uptime_sec": None,
+        "last_seen": 0,
+        "last_seen_iso": "",
+    }
+
+
+def _read_device_status() -> dict:
+    status_path = _device_status_path()
+    defaults = _default_device_status()
+    if not os.path.exists(status_path):
+        return defaults
+    try:
+        with open(status_path, "r", encoding="utf-8") as f:
+            loaded = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return defaults
+    if not isinstance(loaded, dict):
+        return defaults
+    for key in defaults:
+        if key in loaded:
+            defaults[key] = loaded[key]
+    return defaults
 
 
 def _default_metadata() -> dict:
@@ -85,8 +123,63 @@ def _write_atomic(path: str, data: bytes) -> None:
 
 
 @router.get("/status")
-def firmware_status(_: None = Depends(require_lan_upload)) -> dict:
+def firmware_status(
+    request: Request,
+    fw: str | None = Query(default=None, max_length=48),
+    rssi: int | None = Query(default=None, ge=-127, le=0),
+    heap: int | None = Query(default=None, ge=0),
+    psram: int | None = Query(default=None, ge=0),
+    reset_reason: int | None = Query(default=None, ge=0, le=100),
+    last_error: int | None = Query(default=None, ge=0, le=100),
+    uptime_sec: int | None = Query(default=None, ge=0),
+    _: None = Depends(require_lan_upload),
+) -> dict:
+    if fw is not None:
+        clean_fw = fw.strip()
+        if clean_fw and VERSION_RE.match(clean_fw):
+            now = int(time.time())
+            client_ip = request.client.host if request.client else ""
+            device_status = {
+                "fw": clean_fw,
+                "client_ip": client_ip,
+                "rssi": rssi,
+                "heap": heap,
+                "psram": psram,
+                "reset_reason": reset_reason,
+                "last_error": last_error,
+                "uptime_sec": uptime_sec,
+                "last_seen": now,
+                "last_seen_iso": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now)),
+            }
+            _write_atomic(_device_status_path(), json.dumps(device_status, indent=2).encode("utf-8"))
+            print(
+                f"[firmware] check-in ip={client_ip} fw={clean_fw} "
+                f"rssi={rssi} heap={heap} last_error={last_error}"
+            )
     return _read_metadata()
+
+
+@router.get("/device")
+def firmware_device(_user: str = Depends(get_current_user)) -> dict:
+    meta = _read_metadata()
+    device = _read_device_status()
+    last_seen = int(device.get("last_seen") or 0)
+    seconds_since_seen = max(0, int(time.time()) - last_seen) if last_seen > 0 else None
+
+    if bool(meta.get("dev_mode")):
+        poll_sec = int(meta.get("poll_sec") or DEFAULT_POLL_SEC)
+        stale_threshold = max(poll_sec * 3, 180)
+    else:
+        stale_threshold = 3600
+
+    online = (seconds_since_seen is not None) and (seconds_since_seen <= stale_threshold)
+    return {
+        "online": online,
+        "seconds_since_seen": seconds_since_seen,
+        "stale_threshold_sec": stale_threshold,
+        "device": device,
+        "server_firmware": meta,
+    }
 
 
 @router.get("/latest.bin")
