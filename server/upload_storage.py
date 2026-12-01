@@ -19,5 +19,5 @@ def make_dirs_for_today(camera_id: int) -> str:
 
 
 def build_filename() -> str:
-    """Return a readable filename like 2025-11-05_22-47.jpg"""
-    return f"{datetime.now().strftime('%Y-%m-%d_%H:%M')}.jpg"
+    """Return a readable filename like 2025-11-05_22:47:05.jpg"""
+    return f"{datetime.now().strftime('%Y-%m-%d_%H:%M:%S')}.jpg"
