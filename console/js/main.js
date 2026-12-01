@@ -1,3 +1,4 @@
+import { getFirmwareDevice, setFirmwareMode, triggerFirmwareCapture } from "./api.js";
 import { clearToken, getToken, login } from "./auth.js";
 import { startChartPolling, stopChartPolling } from "./charts.js";
 import { createGalleryController } from "./gallery.js";
@@ -61,6 +62,59 @@ function bindLogoutButton() {
   });
 }
 
+function initFirmwareControls() {
+  const modeBtn = document.getElementById("dev_mode_btn");
+  const captureBtn = document.getElementById("capture_now_btn");
+  if (!modeBtn || !captureBtn) {
+    return;
+  }
+
+  let currentDevMode = false;
+
+  function renderMode(devMode) {
+    currentDevMode = Boolean(devMode);
+    modeBtn.textContent = currentDevMode ? "DEV" : "PROD";
+    modeBtn.classList.toggle("text-amber-300", currentDevMode);
+    modeBtn.classList.toggle("text-slate-200", !currentDevMode);
+    captureBtn.classList.toggle("hidden", !currentDevMode);
+  }
+
+  getFirmwareDevice()
+    .then((data) => renderMode(data?.server_firmware?.dev_mode))
+    .catch(() => {
+      modeBtn.textContent = "mode: --";
+    });
+
+  modeBtn.addEventListener("click", async () => {
+    modeBtn.disabled = true;
+    try {
+      const updated = await setFirmwareMode(!currentDevMode);
+      renderMode(updated?.dev_mode);
+    } catch (err) {
+      modeBtn.title = err.message || "Failed to toggle mode";
+    } finally {
+      modeBtn.disabled = false;
+    }
+  });
+
+  captureBtn.addEventListener("click", async () => {
+    captureBtn.disabled = true;
+    captureBtn.textContent = "Capturing...";
+    try {
+      await triggerFirmwareCapture();
+      const latestBtn = document.getElementById("cam_latest_btn");
+      if (latestBtn) {
+        latestBtn.click();
+      }
+    } catch (err) {
+      captureBtn.title = err.message || "Capture failed";
+    } finally {
+      captureBtn.disabled = false;
+      captureBtn.textContent = "Take picture";
+    }
+  });
+}
+
 function bootApp() {
   showLogin(false);
   if (appStarted) {
@@ -70,6 +124,7 @@ function bootApp() {
   startChartPolling();
   createGalleryController().wireControls();
   initPlugSchedule();
+  initFirmwareControls();
 }
 
 function boot() {

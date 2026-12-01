@@ -1,9 +1,12 @@
 import hashlib
+import ipaddress
 import json
 import os
 import re
 import tempfile
 import time
+import urllib.error
+import urllib.request
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse
@@ -26,6 +29,9 @@ ESP32_IMAGE_MAGIC = 0xE9
 class FirmwareModeBody(BaseModel):
     dev_mode: bool
     poll_sec: int = Field(default=DEFAULT_POLL_SEC, ge=MIN_POLL_SEC, le=MAX_POLL_SEC)
+    capture_start_hour: int | None = Field(default=None, ge=0, le=23)
+    capture_end_hour: int | None = Field(default=None, ge=1, le=24)
+    capture_interval_sec: int | None = Field(default=None, ge=30, le=86400)
 
 
 def _firmware_paths() -> tuple[str, str, str]:
@@ -80,6 +86,9 @@ def _default_metadata() -> dict:
         "size_bytes": 0,
         "dev_mode": False,
         "poll_sec": DEFAULT_POLL_SEC,
+        "capture_start_hour": 6,
+        "capture_end_hour": 20,
+        "capture_interval_sec": 1800,
         "updated_at": 0,
     }
 
@@ -248,6 +257,9 @@ async def publish_firmware(
         "size_bytes": len(data),
         "dev_mode": bool(current["dev_mode"]) if dev_mode is None else bool(dev_mode),
         "poll_sec": int(current["poll_sec"]) if poll_sec is None else int(poll_sec),
+        "capture_start_hour": int(current.get("capture_start_hour", 6)),
+        "capture_end_hour": int(current.get("capture_end_hour", 20)),
+        "capture_interval_sec": int(current.get("capture_interval_sec", 1800)),
         "updated_at": int(time.time()),
     }
 
@@ -265,8 +277,52 @@ def set_firmware_mode(
     current = _read_metadata()
     current["dev_mode"] = bool(body.dev_mode)
     current["poll_sec"] = int(body.poll_sec)
+    if body.capture_start_hour is not None:
+        current["capture_start_hour"] = int(body.capture_start_hour)
+    if body.capture_end_hour is not None:
+        current["capture_end_hour"] = int(body.capture_end_hour)
+    if body.capture_interval_sec is not None:
+        current["capture_interval_sec"] = int(body.capture_interval_sec)
     current["updated_at"] = int(time.time())
 
     _, _, meta_path = _firmware_paths()
     _write_atomic(meta_path, json.dumps(current, indent=2).encode("utf-8"))
     return current
+
+
+@router.post("/capture")
+def trigger_device_capture(_user: str = Depends(get_current_user)) -> dict:
+    meta = _read_metadata()
+    if not bool(meta.get("dev_mode")):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Remote capture trigger is only available in Dev Mode",
+        )
+
+    device = _read_device_status()
+    client_ip = str(device.get("client_ip") or "").strip()
+    try:
+        ipaddress.ip_address(client_ip)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Device IP not known yet (waiting for check-in)",
+        ) from exc
+
+    url = f"http://{client_ip}/capture"
+    req = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+            return {"status": "ok", "device_ip": client_ip, "response": body}
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Device capture failed (HTTP {exc.code}): {detail}",
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Could not reach device at {client_ip}: {exc}",
+        ) from exc
